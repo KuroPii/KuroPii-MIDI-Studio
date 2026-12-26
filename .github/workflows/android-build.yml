@@ -8,11 +8,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download source ZIP
         env:
@@ -25,121 +26,153 @@ jobs:
             --dir source
           unzip -q source/KuroPii_MIDI_Studio_Themes_1.8.0.zip -d source
 
-      - name: Install Java 17 for Android SDK
-        uses: actions/setup-java@v4
+      - name: Install Java 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android build tools and compatible NDK
+      - name: Install Android SDK, NDK, CMake
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager --install \
-            "platforms;android-21" \
-            "build-tools;26.0.2" \
-            "cmake;3.18.1" \
-            "ndk;17.2.4988734"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;25.2.9519653" \
+            "cmake;3.22.1"
 
-      - name: Verify legacy NDK compatibility
-        run: |
-          NDK_DIR="$ANDROID_HOME/ndk/17.2.4988734"
-          MIPS64_DIR="$NDK_DIR/toolchains/mips64el-linux-android-4.9/prebuilt/linux-x86_64"
-
-          if [ ! -d "$MIPS64_DIR" ]; then
-            echo "ERROR: NDK r17c MIPS64 compatibility directory is missing:"
-            echo "$MIPS64_DIR"
-            exit 1
-          fi
-
-          echo "NDK r17c is installed and its AGP 3.0.1 compatibility directory exists."
-
-      - name: Upgrade legacy Android Gradle Plugin
+      # Konfigurasi lama (AGP 2.2.3, compileSdk 21) diganti total di sini.
+      - name: Write new Gradle configuration
         working-directory: source/KuroPiiMIDI
         run: |
+          rm -f local.properties
+
+          cat > build.gradle <<'EOF'
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath 'com.android.tools.build:gradle:8.5.2'
+              }
+          }
+
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+
+          cat > settings.gradle <<'EOF'
+          rootProject.name = 'KuroPiiMidi'
+          include ':app'
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          org.gradle.daemon=false
+          org.gradle.parallel=false
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          apply plugin: 'com.android.application'
+
+          android {
+              namespace 'com.kuropii.neonpiano'
+              compileSdk 34
+              buildToolsVersion '34.0.0'
+              ndkVersion '25.2.9519653'
+
+              defaultConfig {
+                  applicationId 'com.kuropii.neonpiano'
+                  minSdk 21
+                  targetSdk 29
+                  versionCode 19
+                  versionName '1.8.0'
+
+                  ndk {
+                      abiFilters 'arm64-v8a', 'armeabi-v7a'
+                  }
+                  externalNativeBuild {
+                      cmake {
+                          arguments '-DANDROID_STL=c++_shared'
+                          cppFlags '-std=c++11'
+                      }
+                  }
+              }
+
+              externalNativeBuild {
+                  cmake {
+                      path 'src/main/cpp/fluidsynth/CMakeLists.txt'
+                      version '3.22.1'
+                  }
+              }
+
+              androidResources {
+                  noCompress 'sf2'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                      // Ditandatangani kunci debug supaya APK bisa langsung dipasang.
+                      signingConfig signingConfigs.debug
+                  }
+              }
+
+              lint {
+                  checkReleaseBuilds false
+                  abortOnError false
+              }
+          }
+          EOF
+
           python3 - <<'PY'
           from pathlib import Path
-          import re
 
-          root_gradle = Path("build.gradle")
-          if not root_gradle.is_file():
-              raise SystemExit("ERROR: build.gradle root tidak ditemukan.")
-
-          root_text = root_gradle.read_text(encoding="utf-8")
-          old_plugin = "com.android.tools.build:gradle:2.2.3"
-          new_plugin = "com.android.tools.build:gradle:3.0.1"
-
-          if old_plugin not in root_text:
-              raise SystemExit(
-                  "ERROR: deklarasi AGP 2.2.3 tidak ditemukan di build.gradle."
-              )
-
-          root_gradle.write_text(
-              root_text.replace(old_plugin, new_plugin, 1),
-              encoding="utf-8",
-          )
-
-          app_gradle = Path("app/build.gradle")
-          if not app_gradle.is_file():
-              raise SystemExit("ERROR: app/build.gradle tidak ditemukan.")
-
-          app_text = app_gradle.read_text(encoding="utf-8")
-          updated_text, count = re.subn(
-              r"(?m)^(\s*buildToolsVersion\s+)(['\"])21\.1\.0\2",
-              r'\1"26.0.2"',
-              app_text,
-              count=1,
-          )
-
-          if count:
-              app_gradle.write_text(updated_text, encoding="utf-8")
-              print("buildToolsVersion dinaikkan ke 26.0.2.")
-          else:
-              print(
-                  "Tidak ada deklarasi buildToolsVersion 21.1.0; "
-                  "AGP 3.0.1 akan memakai versi default 26.0.2."
-              )
-
-          print("Android Gradle Plugin diubah ke 3.0.1.")
+          path = Path("app/src/main/AndroidManifest.xml")
+          text = path.read_text(encoding="utf-8")
+          text = text.replace('package="com.kuropii.neonpiano"', '')
+          if 'android:exported="true"' not in text:
+              text = text.replace(
+                  'android:name=".MainActivity"',
+                  'android:name=".MainActivity"\n            android:exported="true"')
+          path.write_text(text, encoding="utf-8")
           PY
 
-      - name: Configure Android SDK and NDK paths
-        run: |
-          echo "sdk.dir=$ANDROID_HOME" > source/KuroPiiMIDI/local.properties
-          echo "ndk.dir=$ANDROID_HOME/ndk/17.2.4988734" >> source/KuroPiiMIDI/local.properties
+          # Library JNI harus di-link sebagai C++ karena FluidSynth memuat file .cpp
+          echo 'set_target_properties(kuropii_fluidsynth PROPERTIES LINKER_LANGUAGE CXX)' \
+            >> app/src/main/cpp/fluidsynth/CMakeLists.txt
 
-      - name: Switch to Java 8 for Gradle 4.1
-        uses: actions/setup-java@v4
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v5
         with:
-          distribution: temurin
-          java-version: '8'
-
-      - name: Setup Gradle 4.1
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '4.1'
+          gradle-version: '8.9'
 
       - name: Build Release APK
         working-directory: source/KuroPiiMIDI
-        run: |
-          gradle --no-daemon --stacktrace :app:assembleRelease
+        run: gradle --no-daemon --stacktrace :app:assembleRelease
 
       - name: Verify APK and SoundFont
         working-directory: source/KuroPiiMIDI
         run: |
-          APK=$(find app/build/outputs/apk -type f -name '*.apk' -print -quit)
-          if [ -z "$APK" ]; then
-            echo "ERROR: APK tidak ditemukan."
-            exit 1
-          fi
+          APK=app/build/outputs/apk/release/app-release.apk
           python3 tools/verify_apk.py "$APK"
+          unzip -l "$APK" | grep libkuropii_fluidsynth.so
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$APK"
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: KuroPii-MIDI-Studio-1.8.0-APK
-          path: source/KuroPiiMIDI/app/build/outputs/apk/
+          name: KuroPii-MIDI-Studio-1.8.0
+          path: source/KuroPiiMIDI/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
-          compression-level: 0
