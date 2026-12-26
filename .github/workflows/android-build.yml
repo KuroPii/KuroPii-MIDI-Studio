@@ -1,0 +1,65 @@
+
+name: KuroPii Android Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download source ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir source
+          gh release download Midi \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "KuroPii_MIDI_Studio_Themes_1.8.0.zip" \
+            --dir source
+          unzip source/KuroPii_MIDI_Studio_Themes_1.8.0.zip -d source
+
+      - name: Install Java 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build tools
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager \
+            "platforms;android-21" \
+            "build-tools;21.1.0" \
+            "cmake;3.18.1" \
+            "ndk;21.4.7075529"
+
+      - name: Configure Android paths
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > source/KuroPiiMIDI/local.properties
+          echo "ndk.dir=$ANDROID_HOME/ndk/21.4.7075529" >> source/KuroPiiMIDI/local.properties
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '3.5.1'
+
+      - name: Build APK
+        working-directory: source/KuroPiiMIDI
+        run: gradle --no-daemon --stacktrace :app:assembleRelease
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KuroPii-MIDI-Studio-1.8.0-APK
+          path: source/KuroPiiMIDI/app/build/outputs/apk/release/*.apk
