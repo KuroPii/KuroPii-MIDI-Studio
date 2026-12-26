@@ -34,14 +34,27 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android build tools
+      - name: Install Android build tools and compatible NDK
         run: |
           yes | sdkmanager --licenses
           sdkmanager --install \
             "platforms;android-21" \
             "build-tools;26.0.2" \
             "cmake;3.18.1" \
-            "ndk;21.4.7075529"
+            "ndk;17.2.4988734"
+
+      - name: Verify legacy NDK compatibility
+        run: |
+          NDK_DIR="$ANDROID_HOME/ndk/17.2.4988734"
+          MIPS64_DIR="$NDK_DIR/toolchains/mips64el-linux-android-4.9/prebuilt/linux-x86_64"
+
+          if [ ! -d "$MIPS64_DIR" ]; then
+            echo "ERROR: NDK r17c MIPS64 compatibility directory is missing:"
+            echo "$MIPS64_DIR"
+            exit 1
+          fi
+
+          echo "NDK r17c is installed and its AGP 3.0.1 compatibility directory exists."
 
       - name: Upgrade legacy Android Gradle Plugin
         working-directory: source/KuroPiiMIDI
@@ -92,10 +105,10 @@ jobs:
           print("Android Gradle Plugin diubah ke 3.0.1.")
           PY
 
-      - name: Configure Android paths
+      - name: Configure Android SDK and NDK paths
         run: |
           echo "sdk.dir=$ANDROID_HOME" > source/KuroPiiMIDI/local.properties
-          echo "ndk.dir=$ANDROID_HOME/ndk/21.4.7075529" >> source/KuroPiiMIDI/local.properties
+          echo "ndk.dir=$ANDROID_HOME/ndk/17.2.4988734" >> source/KuroPiiMIDI/local.properties
 
       - name: Switch to Java 8 for Gradle 4.1
         uses: actions/setup-java@v4
