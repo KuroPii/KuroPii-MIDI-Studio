@@ -33,12 +33,12 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install Android build tools
         run: |
           yes | sdkmanager --licenses
-          sdkmanager \
+          sdkmanager --install \
             "platforms;android-21" \
             "build-tools;21.1.0" \
             "cmake;3.18.1" \
@@ -60,12 +60,25 @@ jobs:
         with:
           gradle-version: '3.5'
 
-      - name: Build APK
+      - name: Build Release APK
         working-directory: source/KuroPiiMIDI
-        run: gradle --no-daemon --stacktrace :app:assembleRelease
+        run: |
+          gradle --no-daemon --stacktrace :app:assembleRelease
 
-      - name: Upload APK
+      - name: Verify APK and SoundFont
+        working-directory: source/KuroPiiMIDI
+        run: |
+          APK=$(find app/build/outputs/apk -type f -name '*.apk' -print -quit)
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK tidak ditemukan."
+            exit 1
+          fi
+          python3 tools/verify_apk.py "$APK"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: KuroPii-MIDI-Studio-1.8.0-APK
-          path: source/KuroPiiMIDI/app/build/outputs/apk/release/*.apk
+          path: source/KuroPiiMIDI/app/build/outputs/apk/
+          if-no-files-found: error
+          compression-level: 0
