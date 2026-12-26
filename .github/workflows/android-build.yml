@@ -26,11 +26,11 @@ jobs:
             --dir source
           unzip source/KuroPii_MIDI_Studio_Themes_1.8.0.zip -d source
 
-      - name: Install Java 8
+      - name: Install Java 17 for Android SDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '8'
+          java-version: '17'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -49,10 +49,16 @@ jobs:
           echo "sdk.dir=$ANDROID_HOME" > source/KuroPiiMIDI/local.properties
           echo "ndk.dir=$ANDROID_HOME/ndk/21.4.7075529" >> source/KuroPiiMIDI/local.properties
 
+      - name: Switch to Java 8 for legacy Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '3.5.1'
+          gradle-version: '3.5'
 
       - name: Build APK
         working-directory: source/KuroPiiMIDI
